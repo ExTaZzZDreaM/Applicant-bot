@@ -53,15 +53,34 @@ def get_sheets(category: str | None = None):
         # иначе ничего не возвращаем
 
 import re
-from typing import List, Optional
+from typing import List
 
 # ---------- варианты названий столбцов (рус / каз) ----------
-_IIN_COLUMNS = ["БИН или ИИН", "БИН немесе ЖСН"]
+_IIN_COLUMNS = [
+    "БИН или ИИН",
+    "БСН или ИИН",
+    "ИИН или БИН",
+    "БИН немесе ЖСН",
+    "БСН немесе ЖСН",
+    "ЖСН немесе БСН",
+]
 _PROJECT_COLUMNS = [
+    "Название кинопроекта",
     "Название кинопроекта (название сценария)",
+    "Киножобаның атауы",
     "Киножобаның атауы (сценарий атауы)",
 ]
-_CATEGORY_COLUMNS = ["Фильмнің категориясы:"]
+_FILM_TYPE_COLUMNS = [
+    "Вид фильма",
+    "Фильмнің түрі",
+    "Фильмнің категориясы:",
+]
+_TIMESTAMP_COLUMNS = ["Отметка времени"]
+
+
+def _normalize_header(value: str) -> str:
+    """Нормализует заголовки Google Forms без привязки к пробелам и двоеточию."""
+    return " ".join(str(value).strip().rstrip(":").casefold().split())
 
 
 def _first_match(row: dict, keys: list[str], default: str = "") -> str:
@@ -70,6 +89,12 @@ def _first_match(row: dict, keys: list[str], default: str = "") -> str:
         val = row.get(k)
         if val not in (None, ""):
             return str(val)
+
+    wanted = {_normalize_header(k) for k in keys}
+    for row_key, val in row.items():
+        if _normalize_header(row_key) in wanted and val not in (None, ""):
+            return str(val)
+
     return default
 
 
@@ -95,9 +120,10 @@ def find_all_by_iin(iin: str):
 
     Каждый найденный словарь дополняется ключами:
       _project  — название кинопроекта (авто-определение рус/каз столбца)
-      _category — категория (из конфигурации или из столбца таблицы)
+      _category — вид фильма из строки таблицы или категория из конфигурации
     """
     found = []
+    seen = set()
     for sheet, cat in get_sheets():
         rows = sheet.get_all_records(numericise_ignore=['all'])
         for row in rows:
@@ -106,7 +132,16 @@ def find_all_by_iin(iin: str):
             cell_digits = _extract_digits(iin_value).zfill(12)
             if cell_digits == iin:
                 row["_project"] = _first_match(row, _PROJECT_COLUMNS, "—")
-                # категория: приоритет — конфиг, запасной вариант — столбец таблицы
-                row["_category"] = cat or _first_match(row, _CATEGORY_COLUMNS) or "—"
+                # Вид фильма берём из строки формы, а конфиг используем как запасной вариант.
+                row["_category"] = _first_match(row, _FILM_TYPE_COLUMNS) or cat or "—"
+                marker = (
+                    _first_match(row, _TIMESTAMP_COLUMNS),
+                    cell_digits,
+                    row["_project"],
+                    row["_category"],
+                )
+                if marker in seen:
+                    continue
+                seen.add(marker)
                 found.append(row)
     return found
